@@ -43,7 +43,8 @@ case "$phase" in
       tests/test_advanced_campaign.py tests/test_classical_adapted.py \
       tests/test_lm_probability.py tests/test_ghostbuster_adapted.py \
       tests/test_summarize_advanced.py tests/test_robustness_attacks.py \
-      tests/test_robustness_runner.py tests/test_robustness_summary.py
+      tests/test_robustness_runner.py tests/test_robustness_summary.py \
+      tests/test_native_cache.py tests/test_ghostbuster_scale.py
     "$HORUS_ADV_PYTHON" -m pip freeze > "$root/environment.freeze.txt"
     ;;
   download)
@@ -73,10 +74,40 @@ PY
     echo "Resource pilot ready: $root/cache/pilot/*/shards/*.json and $root/cpu_pilot.json"
     ;;
   cache)
+    stage cache-seed cpu 1
     stage lm-native gpu "$gpu_concurrent"
-    stage pos-native cpu "$cpu_concurrent"
+    stage pos-native-reuse cpu "$cpu_concurrent"
     stage lm-merge-native cpu "$cpu_concurrent"
     stage pos-merge-native cpu 1
+    stage cache-check cpu 1
+    ;;
+  ghost-scale)
+    stage ghost-scale-plan cpu 1
+    stage ghost-scale-small cpu 1
+    stage ghost-scale-large cpu 1
+    stage ghost-scale-check cpu 1
+    echo "Scale reports ready: $root/ghost_scale_v1/summary.json"
+    ;;
+  cache-and-scale)
+    bash scripts/run_advanced_abaporu.sh cache
+    bash scripts/run_advanced_abaporu.sh ghost-scale
+    ;;
+  export-scale)
+    destination="$root/scale_report"
+    mkdir -p "$destination"
+    cp "$root/pilot_reuse.json" "$root/cache_verification.json" "$root/cpu_pilot.json" "$destination/"
+    cp "$root/ghost_scale_v1/manifest.json" "$destination/scale_manifest.json"
+    cp "$root/ghost_scale_v1/summary.json" "$destination/scale_summary.json"
+    for size in 1200 4800; do
+      mkdir -p "$destination/level-$size"
+      cp "$root/ghost_scale_v1/level-$size/result.json" \
+         "$root/ghost_scale_v1/level-$size/progress.json" "$destination/level-$size/"
+    done
+    echo "Metadata ready for Git: $destination"
+    ;;
+  scale-status)
+    "$HORUS_ADV_PYTHON" -m horus_benchmark.evaluation.ghostbuster_scale status \
+      --config configs/experiments/ghostbuster_scale_n2_v1.yaml
     ;;
   iid|ood|compound)
     stage "$phase-plan" cpu 1
@@ -137,7 +168,7 @@ PY
     done
     ;;
   *)
-    echo "Usage: bash scripts/run_advanced_abaporu.sh install|prepare|download|pilot|cache|iid|ood|compound|common|attacks|attack-cache|robustness|reports|status" >&2
+    echo "Usage: bash scripts/run_advanced_abaporu.sh install|prepare|download|pilot|cache|ghost-scale|cache-and-scale|scale-status|export-scale|iid|ood|compound|common|attacks|attack-cache|robustness|reports|status" >&2
     exit 2
     ;;
 esac

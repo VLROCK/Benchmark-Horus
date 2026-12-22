@@ -46,6 +46,8 @@ Snapshots são resolvidos para commits antes do download e fixados em `models.lo
 
 ## Protocolos e orçamento
 
+Após o piloto, a extensão [Caches completos e escala do Ghostbuster](GHOSTBUSTER_SCALE_ABAPORU.md) acrescenta reaproveitamento das linhas já calculadas, verificação dos caches nativos e medições aninhadas de 1.200/4.800 documentos do desenvolvimento. O comando `cache-and-scale` executa essa sequência antes da avaliação completa.
+
 - IID: três sementes congeladas, cinco folds, todos os16 modelos/configurações (240 tarefas lógicas).
 - LOGO/LODO/LOSO: fold0 nas três sementes, com `stylo_svm`, `alta_vote`, Ghostbuster e os cinco escores congelados (8 configurações). O índice existente tem156 alvos/sementes elegíveis:1.248 tarefas lógicas.
 - OOD composto: mesmo esquema,180 alvos/sementes no índice atual:1.440 tarefas lógicas.

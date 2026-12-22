@@ -260,13 +260,17 @@ class GhostbusterEstimator:
 
 
 def fit_ghostbuster(train: pd.DataFrame, validation: pd.DataFrame,
-                    test: pd.DataFrame, cfg: dict[str, Any], seed: int) -> dict[str, Any]:
+                    test: pd.DataFrame, cfg: dict[str, Any], seed: int,
+                    *, progress=None) -> dict[str, Any]:
     """Select grammar features with nested train-only n-grams and scaling.
 
     Outer validation/test frames are not inspected until the final model has
     been fitted. Their labels are never accessed in this function.
     """
     config = _config(cfg)
+    def emit(event: str, **details) -> None:
+        if progress is not None:
+            progress(event, **details)
     _sequences(train)
     _sequences(validation)
     _sequences(test)
@@ -292,10 +296,12 @@ def fit_ghostbuster(train: pd.DataFrame, validation: pd.DataFrame,
     if len(folds) < 2:
         raise ValueError("At least two group-safe internal folds required")
     grammar = expressions(int(config["max_depth"]))
+    emit('features_start', candidate_features=len(grammar), train_rows=len(train))
     inner = []
     # Each fold uses an independent human reference and fitted scaler. In
     # particular, even unsupervised n-gram counts do not see held-out texts.
     for fold in folds:
+        emit('inner_fold_start', fold=int(fold))
         fitted = train.loc[train.fold.ne(fold)].reset_index(drop=True)
         held = train.loc[train.fold.eq(fold)].reset_index(drop=True)
         if any(set(part.label_name) != {"human", "synthetic"} for part in (fitted, held)):
@@ -305,6 +311,7 @@ def fit_ghostbuster(train: pd.DataFrame, validation: pd.DataFrame,
                       fitted.label_name.eq("synthetic").to_numpy(dtype=int),
                       feature_matrix(held, ngrams, grammar),
                       held.label_name.eq("synthetic").to_numpy(dtype=int)))
+        emit('inner_fold_ready', fold=int(fold), fitted_rows=len(fitted), held_rows=len(held))
     selected, remaining, history = [], list(range(len(grammar))), []
     def evaluate(columns: list[int], *, handcrafted: bool = False) -> float:
         # Upstream selects symbolic expressions first, then appends its seven
@@ -318,10 +325,16 @@ def fit_ghostbuster(train: pd.DataFrame, validation: pd.DataFrame,
         return float(np.mean(values))
     baseline = evaluate([], handcrafted=True)
     current = 0.0
+    evaluations = 1
     while remaining:
+        emit('search_step_start', step=len(selected) + 1, remaining=len(remaining),
+             candidate_evaluations=evaluations)
         best_index, best_value = None, current
         for index in remaining:
             value = evaluate([*selected, index])
+            evaluations += 1
+            if evaluations % 100 == 0:
+                emit('search_progress', step=len(selected) + 1, candidate_evaluations=evaluations)
             # Deterministic strict comparison; equal candidates retain the
             # first published grammar order. No outer-score-driven budget cap.
             if value > best_value + 1e-12:
@@ -332,10 +345,14 @@ def fit_ghostbuster(train: pd.DataFrame, validation: pd.DataFrame,
         remaining.remove(best_index)
         history.append({"expression_index": best_index, "inner_roc_auc": best_value})
         current = best_value
+        emit('search_step_selected', step=len(selected), expression_index=int(best_index),
+             candidate_evaluations=evaluations)
+    emit('search_complete', selected_features=len(selected), candidate_evaluations=evaluations)
     ngrams = _ngram_fit(train, config)
     chosen = [grammar[index] for index in selected]
     classifier = _pipeline(config, seed)
     classifier.fit(feature_matrix(train, ngrams, chosen), train.label_name.eq("synthetic"))
+    emit('final_fit_complete', selected_features=len(selected))
     estimator = GhostbusterEstimator(ngrams, chosen, classifier)
     ids = "".join(f"{value}\n" for value in sorted(train.record_id.astype(str)))
     return {"estimator": estimator, "validation_scores": estimator.score_frame(validation),

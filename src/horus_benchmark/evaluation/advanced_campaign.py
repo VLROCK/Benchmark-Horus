@@ -40,6 +40,27 @@ def build_jobs(config_path: Path, stage: str, output: Path,
     if stage == 'prepare':
         commands.append(_command('evaluation.advanced_data', 'prepare', '--config', config_path,
                                   '--output', inputs))
+    elif stage == 'cache-seed':
+        commands.append(_command('evaluation.native_cache', 'seed-lm', '--config', config_path,
+                                  '--output', root / 'pilot_reuse.json'))
+    elif stage == 'cache-check':
+        commands.append(_command('evaluation.native_cache', 'check', '--config', config_path,
+                                  '--resources', resources, '--output', root / 'cache_verification.json'))
+    elif stage == 'pos-native-reuse':
+        rows = pq.ParquetFile(inputs / 'texts.parquet').metadata.num_rows
+        for index in range(math.ceil(rows / size)):
+            commands.append(_command('evaluation.native_cache', 'annotate', '--config', config_path,
+                                      '--resources', resources, '--index', index))
+    elif stage in {'ghost-scale-plan', 'ghost-scale-small', 'ghost-scale-large', 'ghost-scale-check'}:
+        scale = 'configs/experiments/ghostbuster_scale_n2_v1.yaml'
+        if stage == 'ghost-scale-plan':
+            commands.append(_command('evaluation.ghostbuster_scale', 'prepare', '--config', scale))
+        elif stage == 'ghost-scale-check':
+            commands.append(_command('evaluation.ghostbuster_scale', 'check', '--config', scale,
+                                      '--output', root / 'ghost_scale_v1/summary.json'))
+        else:
+            commands.append(_command('evaluation.ghostbuster_scale', 'run', '--config', scale,
+                                      '--size', 1200 if stage == 'ghost-scale-small' else 4800))
     elif stage == 'cpu-pilot':
         commands.append(_command('evaluation.advanced_pilot', '--config', config_path,
                                   '--output', root / 'cpu_pilot.json'))
@@ -203,7 +224,8 @@ def worker(plan: Path, index: int) -> int:
     allowed = {'evaluation.advanced_data', 'evaluation.advanced_runner', 'evaluation.advanced_pilot',
                'evaluation.linguistic_cache', 'evaluation.lm_cache',
                'robustness.prepare', 'evaluation.robustness_runner',
-               'evaluation.summarize_advanced', 'robustness.summarize', 'robustness.merge'}
+               'evaluation.summarize_advanced', 'robustness.summarize', 'robustness.merge',
+               'evaluation.native_cache', 'evaluation.ghostbuster_scale'}
     if row.module.removeprefix(PREFIX) not in allowed or not row.module.startswith(PREFIX):
         raise ValueError('Unknown campaign worker module')
     args = json.loads(row.argv_json)

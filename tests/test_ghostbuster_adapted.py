@@ -74,6 +74,19 @@ def test_inner_ngram_fit_excludes_held_fold_and_outer_labels(monkeypatch) -> Non
     assert not any(any(value.startswith("test") or value.startswith("validation") for value in ids) for ids in seen)
 
 
+def test_resource_observer_preserves_scores_and_selected_features(monkeypatch) -> None:
+    monkeypatch.setattr(module, 'expressions', lambda depth=3: [(0, (), 'avg')])
+    parts = (_frame(), _frame('val', labels=False), _frame('score', labels=False))
+    plain = module.fit_ghostbuster(*parts, {'vocab_size': 10}, 7)
+    events = []
+    observed = module.fit_ghostbuster(*parts, {'vocab_size': 10}, 7,
+                                     progress=lambda event, **values: events.append((event, values)))
+    np.testing.assert_array_equal(plain['validation_scores'], observed['validation_scores'])
+    np.testing.assert_array_equal(plain['test_scores'], observed['test_scores'])
+    assert plain['metadata'] == observed['metadata']
+    assert {'features_start', 'search_complete', 'final_fit_complete'} <= {e for e, _ in events}
+
+
 def test_ghostbuster_rejects_overlapping_ids_before_model_selection() -> None:
     train, validation, test = _frame(), _frame("validation", labels=False), _frame("test", labels=False)
     validation.loc[0, "record_id"] = train.loc[0, "record_id"]
