@@ -83,6 +83,21 @@ bash scripts/run_advanced_abaporu.sh cache-and-scale
 
 Esse comando aguarda as etapas, aproveita as concluídas e para em caso de falha. Para executar separadamente, use `cache` e, somente após sucesso, `ghost-scale`. Não execute as duas formas simultaneamente.
 
+O controlador reconsulta os marcadores de conclusão quando os jobs desaparecem da
+fila: uma tarefa pode terminar entre a leitura das pendências e a consulta ao
+Slurm. São até três novas leituras, espaçadas por dois segundos, para acomodar
+também atraso de visibilidade no filesystem compartilhado. Somente marcadores
+de sucesso compatíveis com o hash do plano permitem avançar; `COMPLETED` no
+`sacct` sozinho não substitui essa verificação. Se ainda houver pendências, a
+mensagem identifica a etapa e os índices que precisam ser investigados.
+
+Se uma versão anterior do controlador parou apesar de todos os jobs da etapa
+terem concluído, atualize o checkout e retome `cache-and-scale`. As tarefas com
+marcadores válidos são preservadas. `export-scale` depende tanto de
+`cache_verification.json` quanto do sumário e dos dois resultados do estudo
+Ghostbuster; a conclusão do array de extração ou consolidação LM não basta para
+exportar o pacote completo.
+
 Em outro terminal, acompanhe com caminhos absolutos para evitar o problema anterior de executar checks a partir de `~`:
 
 ```bash
