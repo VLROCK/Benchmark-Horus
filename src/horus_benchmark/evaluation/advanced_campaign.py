@@ -236,6 +236,7 @@ def worker(plan: Path, index: int) -> int:
     if code == 0:
         write_json(completed, {'plan_sha256': sha256(plan), 'index': index,
                                'returncode': 0, 'module': row.module})
+        print('Completed marker:', completed.resolve(), flush=True)
     return code
 
 

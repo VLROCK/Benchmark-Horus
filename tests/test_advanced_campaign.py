@@ -37,6 +37,31 @@ def test_worker_never_executes_unknown_module_or_shell(tmp_path):
         worker(plan, 0)
 
 
+@pytest.mark.parametrize('returncode', [0, 1])
+def test_worker_records_and_reports_success_only_after_command_finishes(
+        tmp_path, monkeypatch, capsys, returncode):
+    from types import SimpleNamespace
+    from horus_benchmark.evaluation import advanced_campaign as campaign
+    plan = tmp_path / 'work.csv'
+    pd.DataFrame([{'index': 0, 'module': 'horus_benchmark.evaluation.linguistic_cache',
+                   'argv_json': '["merge"]'}]).to_csv(plan, index=False)
+    write_json(plan.with_suffix('.json'), {'kind': 'horus_abaporu_job_list',
+                                          'sha256': sha256(plan)})
+    monkeypatch.setattr(campaign.subprocess, 'run',
+                        lambda *_args, **_kwargs: SimpleNamespace(returncode=returncode))
+    assert worker(plan, 0) == returncode
+    output = capsys.readouterr().out
+    marker = tmp_path / 'completed/work/00000.json'
+    if returncode == 0:
+        assert read_json(marker)['plan_sha256'] == sha256(plan)
+        assert pending(plan) == []
+        assert str(marker.resolve()) in output
+    else:
+        assert not marker.exists()
+        assert pending(plan) == [(0, [0])]
+        assert 'Completed marker:' not in output
+
+
 def test_feature_join_rejects_old_probabilities_for_changed_text(tmp_path):
     features = pd.DataFrame({'record_id': ['h', 's'], 'content_hash': ['old', 'right'],
                              'status': ['ok', 'ok'], 'value': [1., 2.]})

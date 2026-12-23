@@ -9,7 +9,12 @@ mkdir -p results/logs results/tmp "$root/jobs"
 cpu_concurrent="${HORUS_CPU_CONCURRENT:-4}"
 gpu_concurrent="${HORUS_GPU_CONCURRENT:-2}"
 stage() {
-  local name="$1" hardware="$2" concurrent="$3" active ids left retry
+  local name="$1" hardware="$2" concurrent="$3" active ids left
+  local marker_grace="${HORUS_COMPLETION_GRACE_SECONDS:-120}" deadline remaining delay
+  if [[ ! "$marker_grace" =~ ^(0|[1-9][0-9]*)$ ]]; then
+    echo "HORUS_COMPLETION_GRACE_SECONDS must be a nonnegative integer." >&2
+    return 2
+  fi
   bash scripts/submit_advanced_abaporu.sh "$name" "$hardware" "$concurrent"
   ids="$(paste -sd, "results/tmp/advanced-$name.jobs" 2>/dev/null || true)"
   while true; do
@@ -18,17 +23,24 @@ stage() {
     if [[ -z "$left" ]]; then echo "Completed stage: $name"; return 0; fi
     active="$(squeue -h -j "$ids" -o '%i %T %R' 2>/dev/null || true)"
     if [[ -z "$active" ]]; then
-      # A worker can finish after pending() but before squeue(). Re-read the
-      # pinned completion markers, allowing a short shared-filesystem delay.
-      # Scheduler success alone must never replace those markers.
-      for retry in 1 2 3; do
+      # A finished worker's marker may take longer than a few seconds to become
+      # visible on another node. Keep validating the pinned markers until a
+      # bounded deadline; scheduler success alone never replaces them.
+      deadline=$((SECONDS + marker_grace))
+      echo "Waiting up to ${marker_grace}s for completion markers: $name"
+      while true; do
         left="$("$HORUS_ADV_PYTHON" -m horus_benchmark.evaluation.advanced_campaign pending \
           --plan "$root/jobs/$name.csv")"
         if [[ -z "$left" ]]; then echo "Completed stage: $name"; return 0; fi
-        if (( retry < 3 )); then sleep 2; fi
+        remaining=$((deadline - SECONDS))
+        if (( remaining <= 0 )); then break; fi
+        delay=5
+        if (( remaining < delay )); then delay="$remaining"; fi
+        sleep "$delay"
       done
       echo "Stage $name has unfinished commands and no active allocations." >&2
       echo "Pending command ranges: $left" >&2
+      echo "Completion markers: $root/jobs/completed/$name/" >&2
       sacct -j "$ids" --format=JobID,State,ExitCode,Elapsed >&2 || true
       echo "Inspect results/logs/horus-adv-*; rerun this phase after fixing the cause." >&2
       return 1
@@ -50,7 +62,7 @@ case "$phase" in
     "$HORUS_ADV_PYTHON" -m pip install -e '.[advanced,dev]'
     "$HORUS_ADV_PYTHON" -m pip check
     "$HORUS_ADV_PYTHON" -m pytest -p no:cacheprovider -q \
-      tests/test_advanced_campaign.py tests/test_classical_adapted.py \
+      tests/test_advanced_campaign.py tests/test_advanced_stage_wait.py tests/test_classical_adapted.py \
       tests/test_lm_probability.py tests/test_ghostbuster_adapted.py \
       tests/test_summarize_advanced.py tests/test_robustness_attacks.py \
       tests/test_robustness_runner.py tests/test_robustness_summary.py \

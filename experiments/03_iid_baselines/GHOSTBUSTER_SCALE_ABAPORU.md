@@ -85,11 +85,17 @@ Esse comando aguarda as etapas, aproveita as concluídas e para em caso de falha
 
 O controlador reconsulta os marcadores de conclusão quando os jobs desaparecem da
 fila: uma tarefa pode terminar entre a leitura das pendências e a consulta ao
-Slurm. São até três novas leituras, espaçadas por dois segundos, para acomodar
-também atraso de visibilidade no filesystem compartilhado. Somente marcadores
+Slurm. Há uma tolerância de **120 segundos**, com novas consultas a cada cinco
+segundos, para acomodar atraso de visibilidade no filesystem compartilhado.
+O prazo é medido pelo relógio do Bash; não se inicia um novo prazo a cada
+consulta. É possível configurar `HORUS_COMPLETION_GRACE_SECONDS` como um inteiro
+não negativo antes de iniciar a fase (zero mantém apenas uma releitura imediata).
+Somente marcadores
 de sucesso compatíveis com o hash do plano permitem avançar; `COMPLETED` no
 `sacct` sozinho não substitui essa verificação. Se ainda houver pendências, a
 mensagem identifica a etapa e os índices que precisam ser investigados.
+O worker também registra no log o caminho absoluto do marcador após gravá-lo.
+Essa tolerância é operacional: não altera modelos, dados, métricas ou protocolos.
 
 Se uma versão anterior do controlador parou apesar de todos os jobs da etapa
 terem concluído, atualize o checkout e retome `cache-and-scale`. As tarefas com
