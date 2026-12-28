@@ -111,7 +111,8 @@ cd /mnt/recod/homes/victor.roquetto/Benchmark-Horus
   "$HORUS_ADV_PYTHON" -m pytest -p no:cacheprovider -q \
     tests/test_operating_points.py tests/test_binary_detection_metrics.py \
     tests/test_advanced_iid.py tests/test_advanced_campaign.py \
-    tests/test_advanced_stage_wait.py tests/test_summarize_advanced.py
+    tests/test_advanced_stage_wait.py tests/test_advanced_submit.py \
+    tests/test_summarize_advanced.py
 )
 ```
 
@@ -151,6 +152,14 @@ sacct -u "$USER" --starttime "$(date -d '7 days ago' +%F)" -X \
 
 O status mostra cada modelo, faltantes, casos sem suporte e o progresso inicial.
 A fila vazia não substitui a checagem dos artefatos.
+
+Se uma versão antiga voltar imediatamente ao prompt sem submeter jobs, confira
+a versão de `submit_advanced_abaporu.sh`: o validador precisa aceitar dígitos em
+nomes como `iid-v2-plan`. A versão corrigida aceita letras minúsculas, dígitos e
+hífens, com letra inicial, e imprime erros de validação. Falha ao consultar
+pendências em Python também é propagada, em vez de parecer um plano vazio.
+O início normal mostra `Starting stage: iid-v2-plan` e, ao submeter, o ID Slurm.
+Atualize o código antes de repetir a fase; não é necessário refazer caches.
 
 ### 6. Exportar novamente, se necessário após conclusão
 

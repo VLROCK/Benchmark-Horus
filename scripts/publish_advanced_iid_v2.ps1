@@ -1,5 +1,8 @@
 # Commits only this implementation's files; other local changes stay untouched.
-param([switch]$NoPush)
+param(
+    [switch]$NoPush,
+    [string]$CommitMessage = 'Adiciona metricas operacionais e IID integral com Ghostbuster isolado'
+)
 $ErrorActionPreference = 'Stop'
 $HorusIidPaths = @(
     'configs/experiments/advanced_iid_execution_v2.yaml'
@@ -9,11 +12,14 @@ $HorusIidPaths = @(
     'src/horus_benchmark/evaluation/advanced_campaign.py'
     'src/horus_benchmark/evaluation/summarize_advanced.py'
     'scripts/run_advanced_abaporu.sh'
+    'scripts/submit_advanced_abaporu.sh'
     'scripts/publish_advanced_iid_v2.ps1'
     'tests/test_operating_points.py'
+    'tests/conftest.py'
     'tests/test_advanced_iid.py'
     'tests/test_advanced_campaign.py'
     'tests/test_advanced_stage_wait.py'
+    'tests/test_advanced_submit.py'
     'tests/test_summarize_advanced.py'
     'experiments/03_iid_baselines/IID_INTEGRAL_ABAPORU_V2.md'
     'experiments/03_iid_baselines/ADVANCED_ABAPORU.md'
@@ -28,7 +34,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'git add failed; nothing was pushed.' }
     git diff --cached --quiet -- $HorusIidPaths
     if ($LASTEXITCODE -eq 1) {
-        git commit --only -m 'Adiciona metricas operacionais e IID integral com Ghostbuster isolado' -- $HorusIidPaths
+        git commit --only -m $CommitMessage -- $HorusIidPaths
         if ($LASTEXITCODE -ne 0) { throw 'git commit failed; nothing was pushed.' }
     } elseif ($LASTEXITCODE -ne 0) {
         throw 'Could not inspect the staged implementation files.'

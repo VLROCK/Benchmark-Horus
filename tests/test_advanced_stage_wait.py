@@ -4,29 +4,9 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 
 import pytest
-
-
-@pytest.fixture(scope="module")
-def bash_binary():
-    candidates = [os.environ.get("HORUS_TEST_BASH")]
-    if os.name == "nt":
-        candidates += [r"C:\Program Files\Git\bin\bash.exe",
-                       r"C:\Program Files\Git\usr\bin\bash.exe"]
-    candidates.append(shutil.which("bash"))
-    for candidate in candidates:
-        if not candidate or not Path(candidate).is_file():
-            continue
-        try:
-            result = subprocess.run([candidate, "--version"], capture_output=True, timeout=10)
-        except (OSError, subprocess.TimeoutExpired):
-            continue
-        if result.returncode == 0:
-            return candidate
-    pytest.skip("A working Bash is required for the simulated stage controller")
 
 
 def _run_stage(tmp_path, bash_binary, scenario, grace="120"):

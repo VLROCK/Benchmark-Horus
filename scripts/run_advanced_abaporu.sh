@@ -15,6 +15,7 @@ stage() {
     echo "HORUS_COMPLETION_GRACE_SECONDS must be a nonnegative integer." >&2
     return 2
   fi
+  echo "Starting stage: $name ($hardware; max concurrent=$concurrent)"
   bash scripts/submit_advanced_abaporu.sh "$name" "$hardware" "$concurrent"
   ids="$(paste -sd, "results/tmp/advanced-$name.jobs" 2>/dev/null || true)"
   while true; do
@@ -69,7 +70,7 @@ case "$phase" in
       tests/test_summarize_advanced.py tests/test_robustness_attacks.py \
       tests/test_robustness_runner.py tests/test_robustness_summary.py \
       tests/test_native_cache.py tests/test_ghostbuster_scale.py \
-      tests/test_operating_points.py tests/test_advanced_iid.py
+      tests/test_operating_points.py tests/test_advanced_iid.py tests/test_advanced_submit.py
     "$HORUS_ADV_PYTHON" -m pip freeze > "$root/environment.freeze.txt"
     ;;
   download)

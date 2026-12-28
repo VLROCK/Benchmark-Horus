@@ -10,9 +10,18 @@ stage="$1"
 kind="$2"
 concurrent="$3"
 source scripts/abaporu_advanced_env.sh
-test -x "$HORUS_ADV_PYTHON"
-[[ "$stage" =~ ^[a-z][a-z-]*$ ]] || exit 2
-[[ "$concurrent" =~ ^[1-9][0-9]*$ ]] || exit 2
+if [[ ! -x "$HORUS_ADV_PYTHON" ]]; then
+  echo "Python interpreter not executable: $HORUS_ADV_PYTHON" >&2
+  exit 2
+fi
+if [[ ! "$stage" =~ ^[a-z][a-z0-9-]*$ ]]; then
+  echo "Invalid stage name: $stage; use lowercase letters, digits and hyphens." >&2
+  exit 2
+fi
+if [[ ! "$concurrent" =~ ^[1-9][0-9]*$ ]]; then
+  echo "Invalid concurrency: $concurrent; expected a positive integer." >&2
+  exit 2
+fi
 case "$kind" in
   cpu|gpu) ;;
   *) echo "Kind must be cpu or gpu" >&2; exit 2 ;;
@@ -39,6 +48,14 @@ partitions=()
 qos=()
 if [[ -n "${HORUS_ADV_PARTITION:-}" ]]; then partitions=(--partition="$HORUS_ADV_PARTITION"); fi
 if [[ -n "${HORUS_ADV_QOS:-}" ]]; then qos=(--qos="$HORUS_ADV_QOS"); fi
+# A failed Python process substitution would otherwise look like an empty plan.
+if pending_work="$("$HORUS_ADV_PYTHON" -m horus_benchmark.evaluation.advanced_campaign pending --plan "$plan")"; then
+  :
+else
+  pending_status=$?
+  echo "Cannot determine pending tasks for stage $stage; no jobs were submitted." >&2
+  exit "$pending_status"
+fi
 while IFS='|' read -r offset indices; do
   [[ -n "$indices" ]] || continue
   job="$(sbatch --parsable "${partitions[@]}" "${qos[@]}" \
@@ -47,4 +64,4 @@ while IFS='|' read -r offset indices; do
     "scripts/slurm_advanced_${kind}_abaporu.sh")"
   echo "$stage offset=$offset -> $job"
   echo "$job" >> "results/tmp/advanced-$stage.jobs"
-done < <("$HORUS_ADV_PYTHON" -m horus_benchmark.evaluation.advanced_campaign pending --plan "$plan")
+done <<< "$pending_work"
