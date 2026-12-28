@@ -213,7 +213,10 @@ def feature_matrix(frame: pd.DataFrame, ngrams: HumanNgrams,
                    selected: list[tuple] | None = None) -> np.ndarray:
     sequences = _sequences(frame)
     grammar = expressions() if selected is None else selected
-    result = np.empty((len(frame), 7 + len(grammar)), dtype=np.float32)
+    # Symbolic divisions and variance can exceed float32 even when every
+    # probability and the resulting feature are finite in float64. Keep the
+    # calculation's precision, as in upstream's default NumPy float arrays.
+    result = np.empty((len(frame), 7 + len(grammar)), dtype=np.float64)
     for position, (row, tokens) in enumerate(zip(frame.itertuples(index=False), sequences)):
         strong, weak = np.exp(np.asarray(row.weak_logprobs_1, dtype=np.float64)), np.exp(
             np.asarray(row.weak_logprobs_0, dtype=np.float64))
@@ -222,16 +225,33 @@ def feature_matrix(frame: pd.DataFrame, ngrams: HumanNgrams,
         pieces = list(getattr(row, "weak_token_strings", []))
         result[position, :7] = _handcrafted(strong, weak, pieces)
         cache = {}
-        for j, (start, operations, scalar) in enumerate(grammar):
-            key = (start, operations)
-            if key not in cache:
-                values = vectors[start]
-                for operation, other in operations:
-                    values = _operate(values, operation, vectors[other])
-                cache[key] = values
-            result[position, j + 7] = _scalar(cache[key], scalar)
+        with np.errstate(over='raise', divide='raise', invalid='raise'):
+            for j, (start, operations, scalar) in enumerate(grammar):
+                try:
+                    key = (start, operations)
+                    if key not in cache:
+                        values = vectors[start]
+                        for operation, other in operations:
+                            values = _operate(values, operation, vectors[other])
+                        cache[key] = values
+                    result[position, j + 7] = _scalar(cache[key], scalar)
+                except FloatingPointError as error:
+                    raise ValueError(
+                        f"Nonfinite Ghostbuster symbolic feature for record {row.record_id}; "
+                        f"expression={(start, operations, scalar)!r}; no silent clipping"
+                    ) from error
     if not np.isfinite(result).all():
-        raise ValueError("Nonfinite Ghostbuster symbolic feature; no silent clipping")
+        # Some BLAS reductions return inf without a NumPy floating-point
+        # exception. Keep the same diagnostic for that path as well.
+        for position, row_values in enumerate(result):
+            bad = np.flatnonzero(~np.isfinite(row_values))
+            if len(bad):
+                column = int(bad[0])
+                expression = grammar[column - 7] if column >= 7 else ('handcrafted', column)
+                raise ValueError(
+                    f"Nonfinite Ghostbuster symbolic feature for record "
+                    f"{frame.iloc[position].record_id}; expression={expression!r}; no silent clipping"
+                )
     return result
 
 
@@ -296,7 +316,8 @@ def fit_ghostbuster(train: pd.DataFrame, validation: pd.DataFrame,
     if len(folds) < 2:
         raise ValueError("At least two group-safe internal folds required")
     grammar = expressions(int(config["max_depth"]))
-    emit('features_start', candidate_features=len(grammar), train_rows=len(train))
+    emit('features_start', candidate_features=len(grammar), train_rows=len(train),
+         feature_dtype='float64')
     inner = []
     # Each fold uses an independent human reference and fitted scaler. In
     # particular, even unsupervised n-gram counts do not see held-out texts.
@@ -358,6 +379,7 @@ def fit_ghostbuster(train: pd.DataFrame, validation: pd.DataFrame,
     return {"estimator": estimator, "validation_scores": estimator.score_frame(validation),
             "test_scores": estimator.score_frame(test),
             "metadata": {"method": "ghostbuster_ptbr_adapted", "config": config,
+                         "feature_dtype": "float64",
                          "candidate_features": len(grammar), "selected_features": selected,
                          "selected_expressions": chosen, "forward_selection": history,
                          "handcrafted_inner_auc": baseline, "selected_inner_auc": current,

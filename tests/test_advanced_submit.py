@@ -8,7 +8,7 @@ import subprocess
 import pytest
 
 
-def _submit(tmp_path, bash_binary, *, stage='iid-v2-plan', scenario='new', concurrency='2'):
+def _submit(tmp_path, bash_binary, *, stage='iid-v3-plan', scenario='new', concurrency='2'):
     scripts = tmp_path / 'scripts'
     scripts.mkdir()
     source = Path(__file__).resolve().parents[1] / 'scripts/submit_advanced_abaporu.sh'
@@ -75,8 +75,8 @@ source scripts/submit_advanced_abaporu.sh "$HORUS_TEST_STAGE" cpu "$HORUS_TEST_C
 
 
 @pytest.mark.parametrize('stage', [
-    'iid-v2-plan', 'iid-v2-first', 'iid-v2-standard', 'iid-v2-ghost',
-    'iid-v2-check', 'iid-v2-summary-plan', 'iid-v2-summary', 'iid-v2-summary-merge',
+    'iid-v3-plan', 'iid-v3-first', 'iid-v3-standard', 'iid-v3-ghost',
+    'iid-v3-check', 'iid-v3-summary-plan', 'iid-v3-summary', 'iid-v3-summary-merge',
     'cache-check', 'lm-native',
 ])
 def test_versioned_and_legacy_stages_reach_the_scheduler(tmp_path, bash_binary, stage):
@@ -121,4 +121,4 @@ def test_failed_sbatch_does_not_record_a_successful_submission(tmp_path, bash_bi
     result, events = _submit(tmp_path, bash_binary, scenario='sbatch_error')
     assert result.returncode == 9
     assert events == ['plan', 'pending', 'sbatch']
-    assert not (tmp_path / 'results/tmp/advanced-iid-v2-plan.jobs').exists()
+    assert not (tmp_path / 'results/tmp/advanced-iid-v3-plan.jobs').exists()

@@ -1,0 +1,16 @@
+schema_version: 1
+experiment_id: horus-n2-iid-operational-v3
+campaign_config: configs/experiments/advanced_detectors_n2_v1.yaml
+plan_name: iid-operational-v3
+summary_name: summary_iid_v3
+report_name: iid_report_v3
+first_seed: 20261105
+first_fold: 0
+standard_bundle_size: 4
+notes:
+  - New execution identity for the float64 Ghostbuster feature matrix correction.
+  - Frozen data, splits, LM/POS caches, formulas and model parameters are unchanged.
+  - The failed v2 plan, job markers and task directory are preserved.
+  - One full Ghostbuster task runs first and is retained among the fifteen IID tasks.
+  - Every Ghostbuster allocation runs exactly one detector task.
+  - Precision is undefined when there are no predicted positives; no zero is imputed.

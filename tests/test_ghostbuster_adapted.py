@@ -52,6 +52,37 @@ def test_feature_matrix_requires_full_token_alignment() -> None:
         module.feature_matrix(frame, reference, [])
 
 
+def test_symbolic_ratios_preserve_large_finite_values_in_double_precision() -> None:
+    frame = _frame().iloc[:1].copy()
+    frame.at[frame.index[0], 'weak_logprobs_0'] = np.log([1e-30, 2e-30, 4e-30])
+    reference = module.HumanNgrams(vocab_size=10).fit([[1, 2, 3]])
+    grammar = [(0, (('div', 1),), scalar) for scalar in ('max', 'var', 'l2')]
+    ratio = np.exp(frame.iloc[0].weak_logprobs_1) / np.exp(frame.iloc[0].weak_logprobs_0)
+    expected = np.asarray([ratio.max(), ratio.var(), np.linalg.norm(ratio)])
+    assert expected[1] > np.finfo(np.float32).max
+    with np.errstate(over='raise', invalid='raise'):
+        values = module.feature_matrix(frame, reference, grammar)
+    assert values.dtype == np.float64
+    np.testing.assert_allclose(values[0, 7:], expected, rtol=1e-14)
+    # The complete published grammar must also survive the same valid cache row.
+    with np.errstate(over='raise', invalid='raise'):
+        complete = module.feature_matrix(frame, reference)
+    assert complete.shape == (1, 2541)
+    assert np.isfinite(complete).all()
+    scaled = module._pipeline({'c': 10, 'max_iter': 1000}, 7).steps[1][1].fit_transform(
+        np.vstack([values, values * .5, values * 2]))
+    assert np.isfinite(scaled).all()
+
+
+@pytest.mark.parametrize('scalar', ['var', 'l2'])
+def test_genuinely_overflowing_symbolic_feature_fails_with_record_and_expression(scalar) -> None:
+    frame = _frame().iloc[:1].copy()
+    frame.at[frame.index[0], 'weak_logprobs_0'] = np.log([1e-250, 2e-250, 4e-250])
+    reference = module.HumanNgrams(vocab_size=10).fit([[1, 2, 3]])
+    with pytest.raises(ValueError, match='Nonfinite Ghostbuster.*train-0-human-0.*' + scalar):
+        module.feature_matrix(frame, reference, [(0, (('div', 1),), scalar)])
+
+
 def test_inner_ngram_fit_excludes_held_fold_and_outer_labels(monkeypatch) -> None:
     seen = []
     actual = module._ngram_fit
@@ -66,6 +97,7 @@ def test_inner_ngram_fit_excludes_held_fold_and_outer_labels(monkeypatch) -> Non
     validation = _frame("validation", labels=False)
     test = _frame("test", labels=False)
     result = module.fit_ghostbuster(train, validation, test, {"vocab_size": 10}, 7)
+    assert result['metadata']['feature_dtype'] == 'float64'
     assert len(result["validation_scores"]) == len(validation)
     assert len(result["test_scores"]) == len(test)
     assert seen[0] == set(train.loc[train.fold.eq(1), "record_id"])

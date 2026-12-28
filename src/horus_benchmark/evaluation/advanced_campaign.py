@@ -57,7 +57,7 @@ def build_jobs(config_path: Path, stage: str, output: Path,
     lock = Path(cfg['lm_lock'])
     common = ('--config', cfg['lm_config'], '--lock', lock)
     commands = []
-    if stage.startswith('iid-v2-'):
+    if stage.startswith('iid-v3-'):
         from horus_benchmark.evaluation.advanced_iid import stage_commands
         commands.extend(stage_commands(stage, config_path))
     elif stage == 'prepare':

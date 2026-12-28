@@ -1,5 +1,9 @@
 # IID integral: métricas operacionais e Ghostbuster isolado
 
+> Histórico v2: após o overflow de armazenamento float32 no job 45592_0,
+> a execução atual passou à [v3](IID_INTEGRAL_ABAPORU_V3.md). Use os comandos
+> dessa página. As definições científicas abaixo permanecem como referência.
+
 ## Escopo aprovado
 
 O release continua `horus-n2-iid-v1`, com 107.566 documentos, os mesmos splits,
