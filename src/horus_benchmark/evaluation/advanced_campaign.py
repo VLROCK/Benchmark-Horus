@@ -17,6 +17,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 
 from horus_benchmark.evaluation.advanced_data import config
+from horus_benchmark.evaluation.advanced_iid import native_iid_plan
 from horus_benchmark.evaluation.research_io import read_json, sha256, write_json
 
 
@@ -28,6 +29,25 @@ def _command(module: str, *args) -> list[str]:
     return [PREFIX + module, *map(str, args)]
 
 
+def detector_batches(frame: pd.DataFrame, size: int = 4) -> list[list[int]]:
+    """Isolate every Ghostbuster task, including future OOD/common runs."""
+    batches, pending_indices = [], []
+    for index, row in frame.iterrows():
+        if row['model'] == 'ghostbuster_ptbr_adapted':
+            if pending_indices:
+                batches.append(pending_indices)
+                pending_indices = []
+            batches.append([int(index)])
+        else:
+            pending_indices.append(int(index))
+            if len(pending_indices) == size:
+                batches.append(pending_indices)
+                pending_indices = []
+    if pending_indices:
+        batches.append(pending_indices)
+    return batches
+
+
 def build_jobs(config_path: Path, stage: str, output: Path,
                resources: Path, summary_plan: Path | None = None) -> Path:
     cfg = config(config_path)
@@ -37,7 +57,10 @@ def build_jobs(config_path: Path, stage: str, output: Path,
     lock = Path(cfg['lm_lock'])
     common = ('--config', cfg['lm_config'], '--lock', lock)
     commands = []
-    if stage == 'prepare':
+    if stage.startswith('iid-v2-'):
+        from horus_benchmark.evaluation.advanced_iid import stage_commands
+        commands.extend(stage_commands(stage, config_path))
+    elif stage == 'prepare':
         commands.append(_command('evaluation.advanced_data', 'prepare', '--config', config_path,
                                   '--output', inputs))
     elif stage == 'cache-seed':
@@ -77,7 +100,7 @@ def build_jobs(config_path: Path, stage: str, output: Path,
         name = stage.removesuffix('-plan')
         protocols = {'iid': ['iid'], 'ood': ['logo', 'lodo', 'loso'],
                      'compound': ['logo_lodo'], 'common': ['iid']}[name]
-        target = root / 'plans' / f'{name}.csv'
+        target = native_iid_plan(root) if name == 'iid' else root / 'plans' / f'{name}.csv'
         commands.append(_command('evaluation.advanced_runner', 'plan', '--config', config_path,
                                   '--output', target, '--protocols', *protocols,
                                   *(['--text-view', str(inputs / 'common_prefix.parquet')]
@@ -124,19 +147,19 @@ def build_jobs(config_path: Path, stage: str, output: Path,
                         commands.append(_command('evaluation.linguistic_cache', 'annotate',
                                                   *args, '--shard-index', index))
     elif stage in {'iid', 'ood', 'compound', 'common'}:
-        path = root / 'plans' / f'{stage}.csv'
+        path = native_iid_plan(root) if stage == 'iid' else root / 'plans' / f'{stage}.csv'
         marker = read_json(path.with_suffix('.json'))
         if marker['sha256'] != sha256(path):
             raise ValueError('Changed detector plan')
         runs = root / ('common_prefix/runs' if stage == 'common' else 'runs')
-        count = len(pd.read_csv(path))
-        for index in range(0, count, 4):
+        detector_plan = pd.read_csv(path)
+        for indices in detector_batches(detector_plan):
             commands.append(_command('evaluation.advanced_runner', 'run-bundle',
                                       '--config', config_path, '--plan', path,
-                                      '--indices', *range(index, min(index + 4, count)), '--output', runs))
+                                      '--indices', *indices, '--output', runs))
     elif stage == 'robustness-plan':
         commands.append(_command('evaluation.robustness_runner', 'plan', '--config', config_path,
-                                  '--advanced-plan', root / 'plans' / 'iid.csv',
+                                  '--advanced-plan', native_iid_plan(root),
                                   '--output-dir', root / 'plans' / 'robustness'))
     elif stage in {'robustness-cpu', 'robustness-bert'}:
         kind = stage.split('-')[1]
@@ -159,13 +182,13 @@ def build_jobs(config_path: Path, stage: str, output: Path,
     elif stage == 'contrast':
         for model in cfg['models_iid']:
             commands.append(_command('evaluation.summarize_advanced', 'contrast',
-                                      '--native-plan', root / 'plans' / 'iid.csv',
+                                      '--native-plan', native_iid_plan(root),
                                       '--native-runs', root / 'runs',
                                       '--view-plan', root / 'plans' / 'common.csv',
                                       '--view-runs', root / 'common_prefix' / 'runs',
                                       '--models', model, '--output', root / 'contrast' / model))
     elif stage == 'errors':
-        plans = [root / 'plans' / f'{name}.csv' for name in ('iid', 'ood', 'compound')]
+        plans = [native_iid_plan(root), *[root / 'plans' / f'{name}.csv' for name in ('ood', 'compound')]]
         if any(not path.is_file() for path in plans):
             raise ValueError('Final error report requires IID, OOD and compound plans')
         old = [Path(cfg['baseline_plans']) / f'{name}_{kind}.csv'
@@ -225,7 +248,7 @@ def worker(plan: Path, index: int) -> int:
                'evaluation.linguistic_cache', 'evaluation.lm_cache',
                'robustness.prepare', 'evaluation.robustness_runner',
                'evaluation.summarize_advanced', 'robustness.summarize', 'robustness.merge',
-               'evaluation.native_cache', 'evaluation.ghostbuster_scale'}
+               'evaluation.native_cache', 'evaluation.ghostbuster_scale', 'evaluation.advanced_iid'}
     if row.module.removeprefix(PREFIX) not in allowed or not row.module.startswith(PREFIX):
         raise ValueError('Unknown campaign worker module')
     args = json.loads(row.argv_json)

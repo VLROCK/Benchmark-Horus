@@ -130,9 +130,11 @@ def test_common_prefix_is_literal_reusable_and_rejects_corruption(tmp_path, monk
         common_prefix(texts, lock, target)
 
 
-def test_tiny_plan_fit_resume_and_model_config_guard(tmp_path, monkeypatch):
+@pytest.mark.parametrize('detector', ['alta_nb', 'binoculars_falcon'])
+def test_tiny_plan_fit_resume_and_model_config_guard(tmp_path, monkeypatch, detector):
     from horus_benchmark.evaluation import advanced_runner as runner
     from horus_benchmark.metrics.binary_detection import evaluate_binary as real_evaluate
+    from horus_benchmark.metrics.operating_points import summarize_operating_points as real_operating
     rows = []
     split_rows = []
     for label, word in [('human', 'conversa'), ('synthetic', 'metodologia')]:
@@ -164,24 +166,47 @@ def test_tiny_plan_fit_resume_and_model_config_guard(tmp_path, monkeypatch):
     cfg = {'schema_version': 1, 'experiment_id': 'horus-n2-advanced-detectors-v1',
            'release_dir': str(directory), 'seeds': [20261105, 20261106, 20261107],
            'iid_folds': list(range(5)), 'ood_folds': [0], 'fpr_targets': [.01, .05],
-           'bootstrap_replicates': 2000, 'models_iid': ['alta_nb'], 'models_ood': [],
+           'bootstrap_replicates': 2000, 'models_iid': [detector], 'models_ood': [],
            'classical_config': str(classical), 'lm_config': str(lm_config),
            'lm_lock': str(lock)}
     path = tmp_path / 'campaign.yaml'
     path.write_text(yaml.safe_dump(cfg), encoding='utf-8')
     monkeypatch.setattr(runner, 'load_release', lambda _cfg: (texts, {'artifacts': artifacts}))
+    if detector == 'binoculars_falcon':
+        def frozen_scores(frame, *_args):
+            frame = frame.copy()
+            frame['feature_status'] = 'ok'
+            frame['binoculars_score'] = frame.label_name.eq('synthetic').astype(float)
+            return frame, {'fixture_cache': 'frozen'}
+        monkeypatch.setattr(runner, 'enrich', frozen_scores)
+        def no_fit(*_args, **_kwargs):
+            raise AssertionError('A cached zero-shot score must never refit a detector')
+        monkeypatch.setattr(runner, 'fit_model', no_fit)
     def small_evaluate(*args, **kwargs):
         assert kwargs['bootstrap_replicates'] == 2000
         return real_evaluate(*args, **{**kwargs, 'bootstrap_replicates': 8})
     monkeypatch.setattr(runner, 'evaluate_binary', small_evaluate)
+    def small_operating(*args, **kwargs):
+        assert kwargs['replicates'] == 2000
+        return real_operating(*args, **{**kwargs, 'replicates': 8})
+    monkeypatch.setattr(runner, 'summarize_operating_points', small_operating)
     plan = tmp_path / 'iid.csv'
     runner.create_plan(path, plan, ['iid'])
     result = runner.run_task(path, plan, 0, tmp_path / 'runs')
     data = read_json(result)
     assert data['status'] == 'complete'
     assert data['counts']['binary_test'] == 6
+    assert data['operating_points']['support']['rows'] == 6
+    point = data['operating_points']['operating_points']['youden']
+    assert point['metrics']['precision'] == point['metrics']['recall'] == point['metrics']['f1'] == 1
     assert runner.run_task(path, plan, 0, tmp_path / 'runs') == result
     assert runner.check_plan(plan, tmp_path / 'runs')['missing_indices'] == list(range(1, 15))
+    from horus_benchmark.evaluation.summarize_advanced import load_result
+    assert load_result(data['task'], tmp_path / 'runs')[0] is not None
+    point['confusion_matrices_by_fold'][0]['tp'] += 1
+    write_json(result, data)
+    with pytest.raises(ValueError, match='confusion counts'):
+        load_result(data['task'], tmp_path / 'runs')
     classical.write_text('nb_alpha: 2\n', encoding='utf-8')
     with pytest.raises(ValueError, match='changed after planning'):
         runner.read_task(path, plan, 0)

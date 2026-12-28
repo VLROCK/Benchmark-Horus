@@ -25,6 +25,9 @@ from horus_benchmark.evaluation.summarize_benchmarks import (
     _sample_group_positions, _seed_summary,
 )
 from horus_benchmark.metrics.binary_detection import metric_values
+from horus_benchmark.metrics.operating_points import (
+    RATE_NAMES, point_values, report_rows, summarize_operating_points,
+)
 
 
 GROUP = ["model", "protocol", "target", "source_area", "seed", "text_view"]
@@ -173,6 +176,31 @@ def load_result(task: dict, runs: Path) -> tuple[Round | None, dict, dict]:
     if set(saved) != set(METRICS) or any(not np.isclose(
             metrics[key], float(saved[key]), rtol=1e-10, atol=1e-12) for key in METRICS):
         raise ValueError("Advanced metrics differ from valid scores")
+    if "operating_points" in record:
+        additional = record["operating_points"]
+        if (additional.get("schema") != "horus-operating-points-v1" or
+                additional.get("positive_class") != "synthetic" or
+                additional.get("threshold_source") != "validation_frozen" or
+                additional.get("folds") != 1 or additional.get("support", {}).get("rows") != len(binary) or
+                set(additional.get("operating_points", {})) != set(thresholds)):
+            raise ValueError("Invalid additional operating-point report")
+        for name, threshold in thresholds.items():
+            recomputed = point_values(binary.label_name.eq("synthetic").to_numpy(dtype=np.int8),
+                                      binary.score_n2.to_numpy(dtype=float), threshold)
+            published = additional["operating_points"][name]
+            matrices = published.get("confusion_matrices_by_fold", [])
+            if (len(matrices) != 1 or matrices[0].get("fold") != int(task["fold"]) or
+                    float(matrices[0].get("threshold", "nan")) != threshold or
+                    set(published.get("metrics", {})) != set(RATE_NAMES)):
+                raise ValueError("Operating-point threshold/fold or metric schema differs")
+            if any(published["confusion_matrices_by_fold"][0][key] != value
+                   for key, value in recomputed["counts"].items()):
+                raise ValueError("Operating-point confusion counts differ from predictions")
+            for key, value in recomputed["metrics"].items():
+                observed = published["metrics"].get(key)
+                if (value is None) != (observed is None) or (
+                        value is not None and not np.isclose(value, observed)):
+                    raise ValueError("Operating-point metrics differ from predictions")
     result = Round(str(task["task_id"]), str(task["model"]), str(task["protocol"]),
                    str(task["target"]), int(task["seed"]), int(task["fold"]),
                    thresholds, frame, metrics)
@@ -352,6 +380,26 @@ def subgroup_metrics(rounds: list[Round], identity: dict, *, minimum: int = 20
     return rows
 
 
+def operating_summary(rounds: list[Round], identity: dict, *, replicates: int, seed: int) -> list[dict]:
+    """Same valid IDs and group draws across all folds; never pool repeated texts."""
+    ordered = sorted(rounds, key=lambda item: item.fold)
+    if not ordered:
+        return []
+    frame = ordered[0].predictions.sort_values("record_id").reset_index(drop=True)
+    scores, limits = [], []
+    for item in ordered:
+        part = item.predictions.sort_values("record_id").reset_index(drop=True)
+        if not _same_identity(frame, part):
+            raise ValueError("Operating-point folds have different test identities")
+        scores.append(part.score_n2.to_numpy(dtype=float))
+        limits.append(item.thresholds)
+    report = summarize_operating_points(
+        frame.label_name.eq("synthetic").to_numpy(dtype=np.int8), scores, limits,
+        frame.probe_group_id.to_numpy(), fold_ids=[item.fold for item in ordered],
+        replicates=replicates, seed=seed)
+    return report_rows(report, identity)
+
+
 def shard(plan_path: Path, index: int, runs: Path, output_root: Path) -> Path:
     plans, marker = _shard_plan(plan_path)
     if not 0 <= index < len(plans):
@@ -384,6 +432,7 @@ def shard(plan_path: Path, index: int, runs: Path, output_root: Path) -> Path:
     coverage = {**identity, "fold_eligibility_json": json.dumps(fold_eligibility, sort_keys=True)}
     contrasts = []
     subgroups = []
+    operating_rows = []
     if unsupported:
         result["reason"] = "one_or_more_folds_unsupported"
         result["unsupported_folds_json"] = json.dumps(unsupported, sort_keys=True)
@@ -397,6 +446,9 @@ def shard(plan_path: Path, index: int, runs: Path, output_root: Path) -> Path:
                                        seed=_seed(json.dumps(identity, sort_keys=True))))
             result.update(status="eligible", reason="", source_area=identity["source_area"],
                           text_view=identity["text_view"])
+            operating_rows = operating_summary(
+                aligned, identity, replicates=marker["bootstrap_replicates"],
+                seed=_seed(json.dumps(identity, sort_keys=True)))
         else:
             result["reason"] = "common_valid_binary_class_missing"
     for protocol, tasks in json.loads(row["references_json"]).items():
@@ -422,13 +474,14 @@ def shard(plan_path: Path, index: int, runs: Path, output_root: Path) -> Path:
     pd.DataFrame([coverage]).to_csv(output / "coverage.csv", index=False)
     pd.DataFrame(contrasts).to_csv(output / "paired_deltas.csv", index=False)
     pd.DataFrame(subgroups).to_csv(output / "iid_subgroup_metrics.csv", index=False)
+    pd.DataFrame(operating_rows).to_csv(output / "operating_points.csv", index=False)
     target = output / "manifest.json"
     write_json(target, {"kind": "horus_advanced_summary_shard", "index": index,
                         "identity": identity, "plan_sha256": sha256(plan_path),
                         "inputs": hashes,
                         "artifacts": {name: sha256(output / name) for name in (
                             "metrics.csv", "coverage.csv", "paired_deltas.csv",
-                            "iid_subgroup_metrics.csv")}})
+                            "iid_subgroup_metrics.csv", "operating_points.csv")}})
     return target
 
 

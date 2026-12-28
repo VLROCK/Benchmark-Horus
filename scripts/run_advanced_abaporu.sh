@@ -53,8 +53,10 @@ stage() {
 check_detectors() {
   local name="$1" runs="$root/runs"
   if [[ "$name" == common ]]; then runs="$root/common_prefix/runs"; fi
+  local plan="$root/plans/$name.csv"
+  if [[ "$name" == iid ]]; then plan="$root/plans/iid-operational-v2.csv"; fi
   "$HORUS_ADV_PYTHON" -m horus_benchmark.evaluation.advanced_runner check \
-    --plan "$root/plans/$name.csv" --output "$runs"
+    --plan "$plan" --output "$runs"
 }
 case "$phase" in
   install)
@@ -66,7 +68,8 @@ case "$phase" in
       tests/test_lm_probability.py tests/test_ghostbuster_adapted.py \
       tests/test_summarize_advanced.py tests/test_robustness_attacks.py \
       tests/test_robustness_runner.py tests/test_robustness_summary.py \
-      tests/test_native_cache.py tests/test_ghostbuster_scale.py
+      tests/test_native_cache.py tests/test_ghostbuster_scale.py \
+      tests/test_operating_points.py tests/test_advanced_iid.py
     "$HORUS_ADV_PYTHON" -m pip freeze > "$root/environment.freeze.txt"
     ;;
   download)
@@ -131,7 +134,29 @@ PY
     "$HORUS_ADV_PYTHON" -m horus_benchmark.evaluation.ghostbuster_scale status \
       --config configs/experiments/ghostbuster_scale_n2_v1.yaml
     ;;
-  iid|ood|compound)
+  iid-first)
+    stage iid-v2-plan cpu 1
+    stage iid-v2-first cpu 1
+    "$HORUS_ADV_PYTHON" -m horus_benchmark.evaluation.advanced_iid first
+    ;;
+  iid|iid-integral)
+    bash scripts/run_advanced_abaporu.sh iid-first
+    stage iid-v2-standard cpu "$cpu_concurrent"
+    stage iid-v2-ghost cpu "${HORUS_GHOST_CONCURRENT:-1}"
+    stage iid-v2-check cpu 1
+    stage iid-v2-summary-plan cpu 1
+    stage iid-v2-summary cpu "$cpu_concurrent"
+    stage iid-v2-summary-merge cpu 1
+    "$HORUS_ADV_PYTHON" -m horus_benchmark.evaluation.advanced_iid export
+    ;;
+  iid-status)
+    squeue -u "$USER"
+    "$HORUS_ADV_PYTHON" -m horus_benchmark.evaluation.advanced_iid status
+    ;;
+  iid-export)
+    "$HORUS_ADV_PYTHON" -m horus_benchmark.evaluation.advanced_iid export
+    ;;
+  ood|compound)
     stage "$phase-plan" cpu 1
     stage "$phase" cpu "$cpu_concurrent"
     check_detectors "$phase"
@@ -170,7 +195,8 @@ PY
     plans=()
     for name in iid ood compound; do
       check_detectors "$name"
-      plans+=("$root/plans/$name.csv")
+      if [[ "$name" == iid ]]; then plans+=("$root/plans/iid-operational-v2.csv")
+      else plans+=("$root/plans/$name.csv"); fi
     done
     export HORUS_SUMMARY_PLAN="$root/plans/summary.csv"
     if [[ ! -f "$HORUS_SUMMARY_PLAN" ]]; then
@@ -186,11 +212,13 @@ PY
     sacct -u "$USER" --starttime "$(date -d '14 days ago' +%F)" \
       --format=JobID,JobName%24,State,ExitCode,Elapsed
     for name in iid ood compound common; do
-      if [[ -f "$root/plans/$name.csv" ]]; then check_detectors "$name" || true; fi
+      plan="$root/plans/$name.csv"
+      if [[ "$name" == iid ]]; then plan="$root/plans/iid-operational-v2.csv"; fi
+      if [[ -f "$plan" ]]; then check_detectors "$name" || true; fi
     done
     ;;
   *)
-    echo "Usage: bash scripts/run_advanced_abaporu.sh install|prepare|download|pilot|cache|ghost-scale|cache-and-scale|scale-status|export-scale|iid|ood|compound|common|attacks|attack-cache|robustness|reports|status" >&2
+    echo "Usage: bash scripts/run_advanced_abaporu.sh install|prepare|download|pilot|cache|ghost-scale|cache-and-scale|scale-status|export-scale|iid-first|iid-integral|iid-status|iid-export|iid|ood|compound|common|attacks|attack-cache|robustness|reports|status" >&2
     exit 2
     ;;
 esac

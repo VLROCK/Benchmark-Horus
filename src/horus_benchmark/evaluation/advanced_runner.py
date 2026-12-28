@@ -9,7 +9,10 @@ import argparse
 import hashlib
 import importlib.metadata
 import json
+import os
 from pathlib import Path
+import threading
+import time
 
 import joblib
 import numpy as np
@@ -21,6 +24,7 @@ from horus_benchmark.evaluation.research_io import (
     checked_parquet, read_json, sha256, write_json,
 )
 from horus_benchmark.metrics.binary_detection import evaluate_binary
+from horus_benchmark.metrics.operating_points import summarize_operating_points
 
 
 ZERO_SHOT = {
@@ -44,7 +48,7 @@ def implementation_hash() -> str:
     package = Path(__file__).resolve().parents[1]
     paths = ['evaluation/advanced_runner.py', 'detectors/classical_adapted.py',
              'features/stylometry.py', 'detectors/ghostbuster_adapted.py',
-             'metrics/binary_detection.py']
+             'metrics/binary_detection.py', 'metrics/operating_points.py']
     return hashlib.sha256('|'.join(sha256(package / path) for path in paths).encode()).hexdigest()
 
 
@@ -171,13 +175,42 @@ def enrich(frame: pd.DataFrame, model: str, cfg: dict, *,
 
 
 def fit_model(model: str, train: pd.DataFrame, validation: pd.DataFrame,
-              test: pd.DataFrame, cfg: dict, seed: int) -> dict:
+              test: pd.DataFrame, cfg: dict, seed: int, *, progress=None) -> dict:
     if model == GHOST:
         from horus_benchmark.detectors.ghostbuster_adapted import fit_ghostbuster
-        return fit_ghostbuster(train, validation, test, cfg['ghostbuster'], seed)
+        return fit_ghostbuster(train, validation, test, cfg['ghostbuster'], seed, progress=progress)
     from horus_benchmark.detectors.classical_adapted import fit_classical
     classical_cfg = yaml.safe_load(Path(cfg['classical_config']).read_text(encoding='utf-8'))
     return fit_classical(model, train, validation, test, classical_cfg, seed)
+
+
+def _measured_fit(model, train, validation, test, cfg, seed, directory):
+    # Reuse the scale-study observer; it changes neither selection nor fitting.
+    from horus_benchmark.evaluation.ghostbuster_scale import Monitor, peak_rss_bytes, stage_timings
+    monitor = Monitor(directory, 30)
+    monitor('fit_start', train_rows=len(train), validation_rows=len(validation), test_rows=len(test))
+    thread = threading.Thread(target=monitor.pulse, daemon=True)
+    thread.start()
+    try:
+        fitted = fit_model(model, train, validation, test, cfg, seed,
+                           progress=monitor if model == GHOST else None)
+        monitor.status = 'complete'
+        monitor('completed')
+        resources = {'elapsed_seconds': time.monotonic() - monitor.start,
+                     'cpu_seconds': time.process_time() - monitor.cpu,
+                     'peak_process_rss_bytes': peak_rss_bytes(),
+                     'allocated_cpus': os.environ.get('SLURM_CPUS_PER_TASK'),
+                     'stage_seconds': stage_timings(monitor.events) if model == GHOST else {},
+                     'note': 'Fit and scoring only; excludes cache loading, bootstrap and queue. '
+                             'Peak RSS covers the process lifetime.'}
+        return fitted, resources
+    except BaseException as error:
+        monitor.status = 'failed'
+        monitor('failed', reason=type(error).__name__ + ':' + str(error)[:500])
+        raise
+    finally:
+        monitor.stop.set()
+        thread.join(timeout=2)
 
 
 def read_task(config_path: Path, plan_path: Path, index: int) -> tuple[dict, dict]:
@@ -253,8 +286,9 @@ def run_task(config_path: Path, plan_path: Path, index: int,
         validation_scores = validation[col].to_numpy(dtype=float)
         scores = test[col].to_numpy(dtype=float)
         model_info = {'training_free': True, 'pair': ZERO_SHOT[task['model']][0]}
+        resources = {'training_free': True, 'note': 'Scores reused from the verified native LM cache.'}
     else:
-        fitted = fit_model(task['model'], train, validation, test, cfg, model_seed)
+        fitted, resources = _measured_fit(task['model'], train, validation, test, cfg, model_seed, directory)
         validation_scores, scores = fitted['validation_scores'], fitted['test_scores']
         model_info = fitted['metadata']
         checkpoint = directory / 'model' / 'estimator.joblib'
@@ -268,6 +302,10 @@ def run_task(config_path: Path, plan_path: Path, index: int,
                                   test.loc[binary, 'probe_group_id'].to_numpy(),
                                   bootstrap_replicates=cfg['bootstrap_replicates'],
                                   bootstrap_seed=model_seed + 1)
+    operating_points = summarize_operating_points(
+        labels(test.loc[binary]), [scores[binary]], [evaluation['validation_thresholds']],
+        test.loc[binary, 'probe_group_id'].to_numpy(), fold_ids=[int(task['fold'])],
+        replicates=cfg['bootstrap_replicates'], seed=model_seed + 1)
     predictions = all_test[META + ['feature_status']].copy()
     scored = pd.DataFrame({'record_id': test.record_id.to_numpy(), 'score_n2': scores})
     predictions = predictions.merge(scored, on='record_id', how='left', validate='one_to_one')
@@ -275,7 +313,8 @@ def run_task(config_path: Path, plan_path: Path, index: int,
     prediction_path = directory / 'predictions.parquet'
     predictions.to_parquet(prediction_path, index=False, compression='zstd')
     payload.update(status='complete', model_seed=model_seed, model_info=model_info,
-                   evaluation=evaluation, predictions_sha256=sha256(prediction_path))
+                   evaluation=evaluation, operating_points=operating_points, resources=resources,
+                   predictions_sha256=sha256(prediction_path))
     write_json(directory / 'metrics.json', payload)
     return directory / 'metrics.json'
 

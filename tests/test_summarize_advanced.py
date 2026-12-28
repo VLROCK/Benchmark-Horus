@@ -10,7 +10,8 @@ import pytest
 
 from horus_benchmark.evaluation.summarize_benchmarks import Round
 from horus_benchmark.evaluation.summarize_advanced import (
-    _thresholds, agreement, common_valid, contrast, load_result, paired_delta, subgroup_metrics,
+    _thresholds, agreement, common_valid, contrast, load_result, operating_summary,
+    paired_delta, subgroup_metrics,
 )
 from horus_benchmark.evaluation import summarize_advanced as module
 
@@ -52,6 +53,16 @@ def test_common_valid_intersection_retains_full_denominator():
     bad.predictions.loc[0, "probe_group_id"] = "changed"
     with pytest.raises(ValueError, match="identities differ"):
         common_valid([_round(0), bad])
+
+
+def test_operating_summary_keeps_fold_counts_and_unique_population():
+    rounds, _ = common_valid([_round(0), _round(1)])
+    rows = operating_summary(rounds, {'model': 'fixture', 'seed': 19}, replicates=8, seed=2)
+    youden = next(row for row in rows if row['operating_point'] == 'youden')
+    assert youden['test_rows'] == 8 and youden['folds'] == 2
+    assert youden['mean_tp'] == 4 and youden['mean_tn'] == 4
+    assert youden['precision'] == youden['recall'] == youden['f1'] == 1
+    assert len(json.loads(youden['fold_confusion_json'])) == 2
 
 
 def test_identical_paired_protocol_scores_produce_zero_delta():

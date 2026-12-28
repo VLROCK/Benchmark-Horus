@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -32,12 +33,15 @@ def _run_stage(tmp_path, bash_binary, scenario, grace="120"):
     source = (Path(__file__).resolve().parents[1] /
               "scripts/run_advanced_abaporu.sh").read_text(encoding="utf-8")
     function = source[source.index("stage() {\n"):source.index("\ncheck_detectors() {")]
+    # Inject a deterministic clock; real Bash SECONDS can tick during the
+    # simulated sleeps and make the exact-deadline case intermittently fail.
+    function = re.sub(r"\bSECONDS\b", "fixture_clock", function)
     jobs = tmp_path / "results/tmp/advanced-fixture.jobs"
     jobs.parent.mkdir(parents=True)
     jobs.write_text("123\n", encoding="utf-8")
     mocks = r'''
 set -euo pipefail
-SECONDS=0
+fixture_clock=0
 root=results/evaluation/n2-advanced-v1
 HORUS_ADV_PYTHON=fixture_python
 bash() { printf 'submit\n' >> events; }
@@ -50,7 +54,7 @@ squeue() {
 sacct() { printf 'sacct\n' >> events; }
 sleep() {
   printf 'sleep:%s\n' "$1" >> events
-  SECONDS=$((SECONDS + $1))
+  fixture_clock=$((fixture_clock + $1))
 }
 fixture_python() {
   local count=0

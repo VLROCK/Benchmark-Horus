@@ -1,5 +1,9 @@
 # Detectores especializados e robustez no Abaporu
 
+Para iniciar o IID integral com precisão/recall/F1 e Ghostbuster por alocação,
+use o [roteiro IID v2](IID_INTEGRAL_ABAPORU_V2.md). Ele reaproveita os caches e
+exporta um pacote IID sem esperar pelas fases OOD.
+
 ## Escopo e entradas
 
 Campanha derivada de `horus-n2-iid-v1` (107.566 documentos N2, 53.783 por classe), sem modificar o release. O pesquisador executa os programas no cluster. As análises de unidades, seleção e OOD já submetidas continuam independentes. As novas famílias começam no documento; a bateria adversarial começa no IID.
