@@ -15,12 +15,12 @@ from horus_benchmark.evaluation.advanced_data import config
 from horus_benchmark.evaluation.research_io import read_json, sha256, write_json
 
 
-DEFAULT_EXECUTION = Path('configs/experiments/advanced_iid_execution_v3.yaml')
+DEFAULT_EXECUTION = Path('configs/experiments/advanced_iid_execution_v4.yaml')
 
 
 def settings(path: Path = DEFAULT_EXECUTION):
     value = yaml.safe_load(path.read_text(encoding='utf-8'))
-    if (value.get('schema_version') != 1 or value.get('experiment_id') != 'horus-n2-iid-operational-v3' or
+    if (value.get('schema_version') != 1 or value.get('experiment_id') != 'horus-n2-iid-operational-v4' or
             value.get('first_seed') != 20261105 or value.get('first_fold') != 0 or
             not 1 <= int(value.get('standard_bundle_size', 0)) <= 4):
         raise ValueError('Unreviewed full IID execution settings')
@@ -28,7 +28,7 @@ def settings(path: Path = DEFAULT_EXECUTION):
         if not re.fullmatch(r'[a-z][a-z0-9_-]+', value.get(key, '')):
             raise ValueError('Execution output names must be simple relative names')
     if (value['plan_name'], value['summary_name'], value['report_name']) != (
-            'iid-operational-v3', 'summary_iid_v3', 'iid_report_v3'):
+            'iid-operational-v4', 'summary_iid_v4', 'iid_report_v4'):
         raise ValueError('Versioned IID output names require a new execution version')
     campaign = config(Path(value['campaign_config']))
     root = Path(campaign['output_root'])
@@ -42,7 +42,7 @@ def settings(path: Path = DEFAULT_EXECUTION):
 
 def native_iid_plan(root: Path) -> Path:
     """The versioned plan leaves any older IID plans/results untouched."""
-    return root / 'plans/iid-operational-v3.csv'
+    return root / 'plans/iid-operational-v4.csv'
 
 
 def _cache_ready(campaign: dict, paths: dict):
@@ -145,28 +145,28 @@ def stage_commands(stage: str, campaign_path: Path, execution_path: Path = DEFAU
     def command(module, *args):
         return ['horus_benchmark.' + module, *map(str, args)]
     own = ('--config', execution_path)
-    if stage == 'iid-v3-plan':
+    if stage == 'iid-v4-plan':
         return [command('evaluation.advanced_iid', 'prepare', *own)]
-    if stage in {'iid-v3-first', 'iid-v3-standard', 'iid-v3-ghost'}:
+    if stage in {'iid-v4-first', 'iid-v4-standard', 'iid-v4-ghost'}:
         execution, _, paths, frame = _plan(execution_path)
-        section = stage.removeprefix('iid-v3-')
+        section = stage.removeprefix('iid-v4-')
         if section != 'first':
             check_first(execution_path)
         return [command('evaluation.advanced_runner', 'run-bundle', '--config', campaign_path,
                         '--plan', paths['plan'], '--indices', *batch, '--output', paths['runs'])
                 for batch in command_batches(frame, section, execution)]
-    if stage == 'iid-v3-check':
+    if stage == 'iid-v4-check':
         return [command('evaluation.advanced_iid', 'check', *own)]
-    if stage == 'iid-v3-summary-plan':
+    if stage == 'iid-v4-summary-plan':
         return [command('evaluation.advanced_iid', 'summary-plan', *own)]
-    if stage == 'iid-v3-summary':
+    if stage == 'iid-v4-summary':
         marker = read_json(paths['summary_plan'].with_suffix('.json'))
         if marker['plan_sha256'] != sha256(paths['summary_plan']):
             raise ValueError('IID summary command plan changed')
         return [command('evaluation.summarize_advanced', 'shard', '--plan', paths['summary_plan'],
                         '--index', index, '--runs', paths['runs'], '--output', paths['shards'])
                 for index in range(int(marker['rows']))]
-    if stage == 'iid-v3-summary-merge':
+    if stage == 'iid-v4-summary-merge':
         return [command('evaluation.advanced_iid', 'summary-merge', *own)]
     raise ValueError(f'Unknown full IID stage: {stage}')
 
@@ -222,6 +222,8 @@ def export(execution_path: Path = DEFAULT_EXECUTION) -> Path:
                   'execution.yaml': execution_path, 'campaign.yaml': Path(execution['campaign_config']),
                   'models.lock.json': Path(campaign['lm_lock']),
                   'cache_verification.json': paths['root'] / 'cache_verification.json'})
+    from horus_benchmark.detectors.ghostbuster_execution import DEFAULT_CONFIG
+    files['ghostbuster_execution.yaml'] = DEFAULT_CONFIG
     # Whitelisted summary artifacts only; no Parquet, model or probability journals.
     for name, source in files.items():
         if Path(name).is_absolute() or '..' in Path(name).parts:

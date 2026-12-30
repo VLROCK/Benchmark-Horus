@@ -100,10 +100,10 @@ def test_stage_commands_use_single_ghost_and_cannot_bypass_first_gate(setup):
     path, execution, _, _, _ = setup
     campaign = Path(execution['campaign_config'])
     with pytest.raises(FileNotFoundError):
-        module.stage_commands('iid-v3-standard', campaign, path)
+        module.stage_commands('iid-v4-standard', campaign, path)
     _completed_first(setup)
     for name, expected in [('first', 1), ('standard', 57), ('ghost', 14)]:
-        commands = module.stage_commands('iid-v3-' + name, campaign, path)
+        commands = module.stage_commands('iid-v4-' + name, campaign, path)
         assert len(commands) == expected
         assert all(command[0].endswith('advanced_runner') for command in commands)
         for command in commands:
@@ -133,11 +133,12 @@ def test_prepare_reuses_a_valid_existing_plan_without_replanning(setup, monkeypa
     assert sha256(paths['plan']) == digest
 
 
-def test_v3_execution_preserves_old_failed_plan_and_completion_marker(setup, monkeypatch):
+@pytest.mark.parametrize('previous', [2, 3])
+def test_v4_execution_preserves_old_failed_plan_and_completion_marker(setup, monkeypatch, previous):
     path, _, _, paths, _ = setup
-    legacy = paths['root'] / 'plans/iid-operational-v2.csv'
+    legacy = paths['root'] / f'plans/iid-operational-v{previous}.csv'
     legacy.write_text('old immutable execution\n')
-    marker = paths['root'] / 'jobs/completed/iid-v2-first/00000.json'
+    marker = paths['root'] / f'jobs/completed/iid-v{previous}-first/00000.json'
     write_json(marker, {'returncode': 1, 'attempt': 'old float32'})
     before = (sha256(legacy), sha256(marker))
     plan_content = paths['plan'].read_bytes()
@@ -151,12 +152,12 @@ def test_v3_execution_preserves_old_failed_plan_and_completion_marker(setup, mon
     monkeypatch.setattr(module.runner, 'create_plan', create_plan)
     monkeypatch.setattr(module, '_cache_ready', lambda *_args: None)
     assert module.prepare(path) == module.native_iid_plan(paths['root'])
-    assert paths['plan'].name == 'iid-operational-v3.csv'
-    command = module.stage_commands('iid-v3-plan', Path(setup[1]['campaign_config']), path)
+    assert paths['plan'].name == 'iid-operational-v4.csv'
+    command = module.stage_commands('iid-v4-plan', Path(setup[1]['campaign_config']), path)
     assert command[0][1] == 'prepare'
     assert (sha256(legacy), sha256(marker)) == before
     with pytest.raises(ValueError, match='Unknown full IID stage'):
-        module.stage_commands('iid-v2-first', Path(setup[1]['campaign_config']), path)
+        module.stage_commands(f'iid-v{previous}-first', Path(setup[1]['campaign_config']), path)
 
 
 def test_report_export_contains_only_selected_artifacts_and_hashes(setup, monkeypatch):

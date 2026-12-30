@@ -46,8 +46,12 @@ if [[ -s "results/tmp/advanced-$stage.jobs" ]]; then
 fi
 partitions=()
 qos=()
+time_options=()
 if [[ -n "${HORUS_ADV_PARTITION:-}" ]]; then partitions=(--partition="$HORUS_ADV_PARTITION"); fi
 if [[ -n "${HORUS_ADV_QOS:-}" ]]; then qos=(--qos="$HORUS_ADV_QOS"); fi
+if [[ "$kind" == cpu && ( "$stage" == iid-v4-first || "$stage" == iid-v4-ghost ) ]]; then
+  time_options=(--time="${HORUS_GHOST_TIME:-48:00:00}")
+fi
 # A failed Python process substitution would otherwise look like an empty plan.
 if pending_work="$("$HORUS_ADV_PYTHON" -m horus_benchmark.evaluation.advanced_campaign pending --plan "$plan")"; then
   :
@@ -58,7 +62,7 @@ else
 fi
 while IFS='|' read -r offset indices; do
   [[ -n "$indices" ]] || continue
-  job="$(sbatch --parsable "${partitions[@]}" "${qos[@]}" \
+  job="$(sbatch --parsable "${partitions[@]}" "${qos[@]}" "${time_options[@]}" \
     --array="$indices%$concurrent" \
     --export=ALL,HORUS_PLAN="$plan",HORUS_ARRAY_OFFSET="$offset" \
     "scripts/slurm_advanced_${kind}_abaporu.sh")"

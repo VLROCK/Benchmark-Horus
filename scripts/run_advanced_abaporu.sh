@@ -55,7 +55,7 @@ check_detectors() {
   local name="$1" runs="$root/runs"
   if [[ "$name" == common ]]; then runs="$root/common_prefix/runs"; fi
   local plan="$root/plans/$name.csv"
-  if [[ "$name" == iid ]]; then plan="$root/plans/iid-operational-v3.csv"; fi
+  if [[ "$name" == iid ]]; then plan="$root/plans/iid-operational-v4.csv"; fi
   "$HORUS_ADV_PYTHON" -m horus_benchmark.evaluation.advanced_runner check \
     --plan "$plan" --output "$runs"
 }
@@ -136,18 +136,18 @@ PY
       --config configs/experiments/ghostbuster_scale_n2_v1.yaml
     ;;
   iid-first)
-    stage iid-v3-plan cpu 1
-    stage iid-v3-first cpu 1
+    stage iid-v4-plan cpu 1
+    stage iid-v4-first cpu 1
     "$HORUS_ADV_PYTHON" -m horus_benchmark.evaluation.advanced_iid first
     ;;
   iid|iid-integral)
     bash scripts/run_advanced_abaporu.sh iid-first
-    stage iid-v3-standard cpu "$cpu_concurrent"
-    stage iid-v3-ghost cpu "${HORUS_GHOST_CONCURRENT:-1}"
-    stage iid-v3-check cpu 1
-    stage iid-v3-summary-plan cpu 1
-    stage iid-v3-summary cpu "$cpu_concurrent"
-    stage iid-v3-summary-merge cpu 1
+    stage iid-v4-standard cpu "$cpu_concurrent"
+    stage iid-v4-ghost cpu "${HORUS_GHOST_CONCURRENT:-1}"
+    stage iid-v4-check cpu 1
+    stage iid-v4-summary-plan cpu 1
+    stage iid-v4-summary cpu "$cpu_concurrent"
+    stage iid-v4-summary-merge cpu 1
     "$HORUS_ADV_PYTHON" -m horus_benchmark.evaluation.advanced_iid export
     ;;
   iid-status)
@@ -196,7 +196,7 @@ PY
     plans=()
     for name in iid ood compound; do
       check_detectors "$name"
-      if [[ "$name" == iid ]]; then plans+=("$root/plans/iid-operational-v3.csv")
+      if [[ "$name" == iid ]]; then plans+=("$root/plans/iid-operational-v4.csv")
       else plans+=("$root/plans/$name.csv"); fi
     done
     export HORUS_SUMMARY_PLAN="$root/plans/summary.csv"
@@ -214,7 +214,7 @@ PY
       --format=JobID,JobName%24,State,ExitCode,Elapsed
     for name in iid ood compound common; do
       plan="$root/plans/$name.csv"
-      if [[ "$name" == iid ]]; then plan="$root/plans/iid-operational-v3.csv"; fi
+      if [[ "$name" == iid ]]; then plan="$root/plans/iid-operational-v4.csv"; fi
       if [[ -f "$plan" ]]; then check_detectors "$name" || true; fi
     done
     ;;

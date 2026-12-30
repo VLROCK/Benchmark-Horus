@@ -1,5 +1,8 @@
 # IID integral v3: correção numérica do Ghostbuster
 
+> Histórico: a tentativa v3 atingiu 24h na busca de características. Use o
+> [roteiro v4](IID_INTEGRAL_ABAPORU_V4.md), com busca paralela e checkpoints.
+
 ## Diagnóstico da tentativa v2
 
 O job `45592_0` falhou com `overflow encountered in cast` ao gravar uma

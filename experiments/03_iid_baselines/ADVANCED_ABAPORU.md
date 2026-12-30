@@ -1,8 +1,8 @@
 # Detectores especializados e robustez no Abaporu
 
 Para iniciar o IID integral com precisão/recall/F1 e Ghostbuster por alocação,
-use o [roteiro IID v3](IID_INTEGRAL_ABAPORU_V3.md). Ele corrige o armazenamento
-das características Ghostbuster para float64, reaproveita os caches e
+use o [roteiro IID v4](IID_INTEGRAL_ABAPORU_V4.md). Ele mantém float64, inclui
+busca Ghostbuster paralela com checkpoints, reaproveita os caches e
 exporta um pacote IID sem esperar pelas fases OOD.
 
 ## Escopo e entradas

@@ -48,8 +48,11 @@ def implementation_hash() -> str:
     package = Path(__file__).resolve().parents[1]
     paths = ['evaluation/advanced_runner.py', 'detectors/classical_adapted.py',
              'features/stylometry.py', 'detectors/ghostbuster_adapted.py',
+             'detectors/ghostbuster_execution.py',
              'metrics/binary_detection.py', 'metrics/operating_points.py']
-    return hashlib.sha256('|'.join(sha256(package / path) for path in paths).encode()).hexdigest()
+    from horus_benchmark.detectors.ghostbuster_execution import DEFAULT_CONFIG
+    values = [sha256(package / path) for path in paths] + [sha256(DEFAULT_CONFIG)]
+    return hashlib.sha256('|'.join(values).encode()).hexdigest()
 
 
 def task_id(row: dict) -> str:
@@ -175,10 +178,11 @@ def enrich(frame: pd.DataFrame, model: str, cfg: dict, *,
 
 
 def fit_model(model: str, train: pd.DataFrame, validation: pd.DataFrame,
-              test: pd.DataFrame, cfg: dict, seed: int, *, progress=None) -> dict:
+              test: pd.DataFrame, cfg: dict, seed: int, *, progress=None, execution=None) -> dict:
     if model == GHOST:
         from horus_benchmark.detectors.ghostbuster_adapted import fit_ghostbuster
-        return fit_ghostbuster(train, validation, test, cfg['ghostbuster'], seed, progress=progress)
+        return fit_ghostbuster(train, validation, test, cfg['ghostbuster'], seed,
+                              progress=progress, execution=execution)
     from horus_benchmark.detectors.classical_adapted import fit_classical
     classical_cfg = yaml.safe_load(Path(cfg['classical_config']).read_text(encoding='utf-8'))
     return fit_classical(model, train, validation, test, classical_cfg, seed)
@@ -192,8 +196,12 @@ def _measured_fit(model, train, validation, test, cfg, seed, directory):
     thread = threading.Thread(target=monitor.pulse, daemon=True)
     thread.start()
     try:
+        extra = {}
+        if model == GHOST:
+            from horus_benchmark.detectors.ghostbuster_execution import runtime_settings
+            extra['execution'] = runtime_settings(directory / 'checkpoints')
         fitted = fit_model(model, train, validation, test, cfg, seed,
-                           progress=monitor if model == GHOST else None)
+                           progress=monitor if model == GHOST else None, **extra)
         monitor.status = 'complete'
         monitor('completed')
         resources = {'elapsed_seconds': time.monotonic() - monitor.start,
@@ -202,7 +210,10 @@ def _measured_fit(model, train, validation, test, cfg, seed, directory):
                      'allocated_cpus': os.environ.get('SLURM_CPUS_PER_TASK'),
                      'stage_seconds': stage_timings(monitor.events) if model == GHOST else {},
                      'note': 'Fit and scoring only; excludes cache loading, bootstrap and queue. '
-                             'Peak RSS covers the process lifetime.'}
+                             'Peak RSS covers the parent process lifetime; worker memory is not summed.'}
+        if model == GHOST:
+            resources['ghost_execution'] = fitted['metadata']['execution']
+            resources['note'] += ' CPU seconds are parent-only; worker candidate CPU is reported separately.'
         return fitted, resources
     except BaseException as error:
         monitor.status = 'failed'
